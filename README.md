@@ -37,6 +37,60 @@ Once signed in you pick your channel, and that dashboard opens:
 
 ---
 
+<!-- ARCH-OVERVIEW:START -->
+## 🏗️ Architecture at a Glance
+
+**Live portal:** [cidco-aqi-portal.vercel.app](https://cidco-aqi-portal.vercel.app)
+
+### Architecture diagram
+
+```mermaid
+flowchart LR
+    A["Architect<br/>browser · station · Postman"] -->|"validate (client id + secret, IP, device)"| HS["Handshake API<br/>202 AWAITING_APPROVAL"]
+    O["CIDCO officer<br/>/cidco"] -->|approve| HS
+    HS --> TK["Access token (7 d) + refresh token (30 d)<br/>JWT · jose"]
+    A -->|"POST /api/architect/data (every 3 h)"| API["Next.js 15 route handlers<br/>zod validation · guards"]
+    A -->|"CSV upload / POST /api/reports/csv"| CSV["Row-by-row CSV validator<br/>PapaParse"]
+    A -->|SFTP channel| SFTP["ssh2 SFTP server"]
+    TK --> API
+    API & CSV & SFTP --> DB[("PostgreSQL<br/>Prisma ORM")]
+    DB --> O
+    DB --> LOG["Activity / communication log"]
+```
+
+### Basic workflow
+
+1. CIDCO issues a client id and secret. The architect calls `POST /api/architect/validate` with their IP and device details, and the request waits for approval.
+2. A CIDCO officer reviews and approves it. The IP/device is whitelisted, and access and refresh tokens are delivered to the architect's dashboard.
+3. The architect's station posts AQI readings with the access token (default every 3 hours), or uploads a CSV, or uses the separate SFTP channel.
+4. Each request and each CSV row is validated on its own; rejected rows are listed with reasons.
+5. Officers review reports, readings and the timestamped activity log. Expired tokens return clear `ACCESS_EXPIRED` / `BOTH_EXPIRED` reasons and the next step.
+
+### Tech stack
+
+| Layer | Technologies |
+|---|---|
+| Framework | Next.js 15 (App Router), React 19, TypeScript |
+| Database | PostgreSQL with Prisma ORM |
+| Auth | bcrypt passwords, JWT (`jose`) in httpOnly cookies, API keys, access/refresh tokens |
+| Validation | zod, PapaParse (CSV), ExcelJS |
+| SFTP | `ssh2` |
+| Styling | Tailwind CSS |
+| Testing / docs | Postman collection, Playwright, end-to-end scripts |
+| Deployment | Docker, docker-compose, Vercel |
+
+### Algorithms
+
+| Algorithm | Purpose |
+|---|---|
+| **Approval-gated token handshake** | Credentials → human approval → IP/device whitelist → token pair |
+| **Token rotation** | Refresh token renews the access token; both expired returns the architect to the first step |
+| **Per-row validation** | One bad CSV row does not reject the whole file |
+| **CPCB AQI banding** | Classifies readings into the six official bands |
+
+No machine-learning model is used.
+<!-- ARCH-OVERVIEW:END -->
+
 ## Channel 1 — Architect ⇄ CIDCO handshake & token integration
 
 A CIDCO-approved, token-based channel between an architect and CIDCO. Both sides have their own
